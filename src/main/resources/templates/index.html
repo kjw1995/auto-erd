@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auto ERD Generator</title>
+    <link rel="stylesheet" th:href="@{/css/style.css}">
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+</head>
+<body>
+    <button class="sidebar-expand-btn" id="sidebarExpandBtn" title="사이드바 열기">&#9776;</button>
+
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <h2>Auto ERD</h2>
+            <button class="sidebar-toggle-btn" id="sidebarToggle" title="사이드바 접기">&#10094;</button>
+        </div>
+        <button class="new-project-btn" id="newProjectBtn">+ 새 ERD 생성</button>
+        <div class="project-list" id="projectList">
+            <p class="empty-msg">생성된 ERD가 없습니다.</p>
+        </div>
+    </aside>
+
+    <main class="main-content" id="mainContent">
+        <div class="welcome-screen" id="welcomeScreen">
+            <div class="welcome-inner">
+                <h1>Auto ERD Generator</h1>
+                <p>데이터베이스 스키마를 분석하여 ERD를 자동으로 생성합니다.</p>
+                <button class="welcome-btn" id="welcomeNewBtn">+ 새 ERD 생성</button>
+            </div>
+        </div>
+
+        <div class="erd-viewer" id="erdViewer" style="display:none;">
+            <!-- 툴바 -->
+            <div class="viewer-toolbar">
+                <div class="viewer-title">
+                    <h2 id="viewerTitle"></h2>
+                    <span class="viewer-meta" id="viewerMeta"></span>
+                </div>
+                <div class="viewer-actions">
+                    <button class="tool-btn tool-btn-fit" id="fitScreenBtn" title="화면 맞춤">&#11036;</button>
+                    <button class="tool-btn" id="zoomInBtn" title="확대">&#43;</button>
+                    <button class="tool-btn" id="zoomOutBtn" title="축소">&#8722;</button>
+                    <button class="tool-btn" id="zoomResetBtn" title="100%">&#8634;</button>
+                    <span class="zoom-level" id="zoomLevel">100%</span>
+                    <button class="action-btn" id="copyCodeBtn">코드 복사</button>
+                    <button class="action-btn action-btn-green" id="downloadPdfBtn">PDF 다운로드</button>
+                    <button class="action-btn action-btn-table" id="tableListToggleBtn">테이블 목록</button>
+                </div>
+            </div>
+            <!-- 뷰 탭 바 (폴더 형식) -->
+            <div class="view-tabs-bar" id="viewTabsBar">
+                <div class="view-tab active" data-view="erd" id="erdViewTab" onclick="switchView(null)">
+                    <span class="view-tab-icon">&#128202;</span>
+                    <span class="view-tab-name">ERD 뷰</span>
+                </div>
+                <div class="view-tabs-custom" id="customViewTabs"></div>
+                <button class="view-tab-add" id="addViewBtn" onclick="addCustomView()" title="커스텀 뷰 추가">+</button>
+            </div>
+            <!-- 뷰어 본문 -->
+            <div class="viewer-body">
+                <div class="erd-canvas-wrapper" id="erdCanvasWrapper">
+                    <div class="erd-canvas" id="erdCanvas">
+                        <div id="mermaidDiagram"></div>
+                    </div>
+                    <div class="minimap" id="minimap">
+                        <div class="minimap-header">
+                            <span>미니맵</span>
+                            <button class="minimap-fit-btn" onclick="fitToScreen()" title="전체 보기">&#8634;</button>
+                        </div>
+                        <div class="minimap-content" id="minimapContent">
+                            <canvas id="minimapCanvas"></canvas>
+                            <div class="minimap-viewport" id="minimapViewport"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="workspace-wrapper" id="workspaceWrapper" style="display:none;">
+                    <svg class="ws-lines" id="wsLines"></svg>
+                    <div class="ws-cards" id="wsCards"></div>
+                    <div class="ws-empty" id="wsEmpty">테이블 목록에서 + 버튼으로 테이블을 추가하세요</div>
+                </div>
+                <aside class="table-panel" id="tablePanel">
+                    <div class="table-panel-header">
+                        <h3>테이블 목록</h3>
+                        <button class="table-panel-close" id="tablePanelClose">&times;</button>
+                    </div>
+                    <div class="table-panel-search">
+                        <input type="text" id="tableSearch" placeholder="테이블 검색...">
+                    </div>
+                    <div class="table-panel-count" id="tablePanelCount"></div>
+                    <div class="table-panel-list" id="tablePanelList"></div>
+                    <div class="table-panel-footer">
+                        <button class="clear-highlight-btn" id="clearHighlightBtn">강조 해제</button>
+                    </div>
+                </aside>
+            </div>
+            <div class="render-warning" id="renderWarning" style="display:none;">
+                다이어그램이 너무 커서 렌더링에 실패했습니다. 아래 Mermaid 코드를 복사하여 외부 도구에서 확인하세요.
+            </div>
+            <details id="codeDetails">
+                <summary>Mermaid 코드 보기</summary>
+                <pre id="mermaidCode"></pre>
+            </details>
+        </div>
+    </main>
+
+    <!-- 생성 모달 -->
+    <div class="modal-overlay" id="modalOverlay" style="display:none;">
+        <div class="modal">
+            <div class="modal-header">
+                <h2>새 ERD 생성</h2>
+                <button class="modal-close" id="modalClose">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="projectName">프로젝트명</label>
+                    <input type="text" id="projectName" placeholder="프로젝트명을 입력하세요 (미입력 시 자동 생성)">
+                </div>
+                <div class="options-bar">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="compactMode">
+                        컴팩트 모드 (PK/FK 컬럼만 표시)
+                    </label>
+                </div>
+                <div class="tab-menu">
+                    <button class="tab-btn active" data-tab="dbTab">DB 연결</button>
+                    <button class="tab-btn" data-tab="fileTab">SQL 파일</button>
+                    <button class="tab-btn" data-tab="sqlTab">SQL 입력</button>
+                </div>
+                <div class="tab-content active" id="dbTab">
+                    <form id="dbForm">
+                        <div class="form-group">
+                            <label for="dbType">DB 종류</label>
+                            <select id="dbType" name="dbType" required>
+                                <option th:each="type : ${dbTypes}" th:value="${type}" th:text="${type}"></option>
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group"><label for="host">Host</label><input type="text" id="host" name="host" value="localhost" required></div>
+                            <div class="form-group"><label for="port">Port</label><input type="number" id="port" name="port" value="3306" required></div>
+                        </div>
+                        <div class="form-group"><label for="databaseName">Database Name</label><input type="text" id="databaseName" name="databaseName" required></div>
+                        <div class="form-group"><label for="schema">Schema (선택사항)</label><input type="text" id="schema" name="schema" placeholder="PostgreSQL/Oracle의 경우 스키마명 입력"></div>
+                        <div class="form-row">
+                            <div class="form-group"><label for="username">Username</label><input type="text" id="username" name="username" required></div>
+                            <div class="form-group"><label for="password">Password</label><input type="password" id="password" name="password" required></div>
+                        </div>
+                        <button type="submit" class="submit-btn">ERD 생성</button>
+                    </form>
+                </div>
+                <div class="tab-content" id="fileTab">
+                    <form id="fileForm">
+                        <div class="drop-zone" id="dropZone">
+                            <p>SQL 파일을 이곳에 드래그하거나 클릭하여 선택하세요</p>
+                            <p class="drop-zone-hint">.sql 파일 다중 선택 가능</p>
+                            <input type="file" id="sqlFiles" name="files" accept=".sql,.txt,.ddl" multiple style="display:none">
+                        </div>
+                        <div id="fileList" class="file-list"></div>
+                        <button type="submit" class="submit-btn">ERD 생성</button>
+                    </form>
+                </div>
+                <div class="tab-content" id="sqlTab">
+                    <form id="sqlForm">
+                        <div class="form-group">
+                            <label for="sqlInput">DDL SQL 입력</label>
+                            <textarea id="sqlInput" rows="12" placeholder="CREATE TABLE users (&#10;    id INT PRIMARY KEY,&#10;    name VARCHAR(100) NOT NULL&#10;);"></textarea>
+                        </div>
+                        <button type="submit" class="submit-btn">ERD 생성</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast" style="display:none;"></div>
+
+    <script>
+        mermaid.initialize({ startOnLoad: false, theme: 'dark', maxTextSize: 500000, er: { useMaxWidth: false } });
+        let renderCount = 0;
+
+        // ===== 상태 =====
+        let currentProjectId = null, currentProject = null, selectedFiles = [];
+        let scale = 1, isPanning = false, panStart = { x: 0, y: 0 }, translate = { x: 0, y: 0 };
+        let highlightedTable = null, pdfCancelled = false;
+        let customViews = {}; // projectId -> [{ id, name, tables: { tableName: {x,y} } }]
+        let activeViewId = null; // null = ERD, 'v-xxx' = custom view
+        let wsDragging = null;
+
+        // ===== DOM =====
+        const sidebar = document.getElementById('sidebar');
+        const sidebarExpandBtn = document.getElementById('sidebarExpandBtn');
+        const mainContent = document.getElementById('mainContent');
+        const welcomeScreen = document.getElementById('welcomeScreen');
+        const erdViewer = document.getElementById('erdViewer');
+        const modalOverlay = document.getElementById('modalOverlay');
+        const erdCanvas = document.getElementById('erdCanvas');
+        const erdCanvasWrapper = document.getElementById('erdCanvasWrapper');
+        const tablePanel = document.getElementById('tablePanel');
+        const toast = document.getElementById('toast');
+        const workspaceWrapper = document.getElementById('workspaceWrapper');
+
+        // ===== 유틸 =====
+        function isCompact() { return document.getElementById('compactMode').checked; }
+        function getProjectName() { return document.getElementById('projectName').value.trim(); }
+        function showToast(msg, isError) {
+            toast.textContent = msg;
+            toast.className = 'toast ' + (isError ? 'toast-error' : 'toast-success');
+            toast.style.display = 'block';
+            setTimeout(() => { toast.style.display = 'none'; }, 3000);
+        }
+        function setLoading(btn, loading) { btn.disabled = loading; btn.textContent = loading ? '생성 중...' : 'ERD 생성'; }
+        function escapeHtml(str) { const d = document.createElement('div'); d.textContent = str; return d.innerHTML; }
+        function sanitizeName(name) { return name ? name.replace(/[^a-zA-Z0-9_]/g, '_') : 'UNKNOWN'; }
+
+        // ===== 사이드바 =====
+        function collapseSidebar() { sidebar.classList.add('collapsed'); mainContent.classList.add('expanded'); sidebarExpandBtn.classList.add('visible'); }
+        function expandSidebar() { sidebar.classList.remove('collapsed'); mainContent.classList.remove('expanded'); sidebarExpandBtn.classList.remove('visible'); }
+        document.getElementById('sidebarToggle').addEventListener('click', collapseSidebar);
+        sidebarExpandBtn.addEventListener('click', expandSidebar);
+
+        // ===== 모달 =====
+        function openModal() { modalOverlay.style.display = 'flex'; document.getElementById('projectName').value = ''; }
+        function closeModal() { modalOverlay.style.display = 'none'; }
+        document.getElementById('newProjectBtn').addEventListener('click', openModal);
+        document.getElementById('welcomeNewBtn').addEventListener('click', openModal);
+        document.getElementById('modalClose').addEventListener('click', closeModal);
+        modalOverlay.addEventListener('click', (e) => { if (e.target === modalOverlay) closeModal(); });
+
+        // ===== 탭 =====
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+                btn.classList.add('active');
+                document.getElementById(btn.dataset.tab).classList.add('active');
+            });
+        });
+        const portMap = { 'MYSQL': 3306, 'MARIADB': 3306, 'POSTGRESQL': 5432, 'ORACLE': 1521, 'MSSQL': 1433 };
+        document.getElementById('dbType').addEventListener('change', function() { document.getElementById('port').value = portMap[this.value] || 3306; });
+
+        // ===== 파일 =====
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('sqlFiles');
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', e => { e.preventDefault(); dropZone.classList.remove('dragover'); addFiles(e.dataTransfer.files); });
+        fileInput.addEventListener('change', () => addFiles(fileInput.files));
+        function addFiles(files) { for (const f of files) { if (!selectedFiles.some(s => s.name === f.name && s.size === f.size)) selectedFiles.push(f); } renderFileList(); }
+        function removeFile(i) { selectedFiles.splice(i, 1); renderFileList(); }
+        function renderFileList() {
+            const l = document.getElementById('fileList');
+            if (!selectedFiles.length) { l.innerHTML = ''; return; }
+            l.innerHTML = selectedFiles.map((f, i) => '<div class="file-item"><span>' + f.name + ' (' + (f.size/1024).toFixed(1) + ' KB)</span><button type="button" onclick="removeFile(' + i + ')">X</button></div>').join('');
+        }
+
+        // ===== 프로젝트 목록 =====
+        async function loadProjects() { try { const r = await fetch('/api/erd/projects'); renderProjectList(await r.json()); } catch(e) { console.error(e); } }
+        function renderProjectList(projects) {
+            const list = document.getElementById('projectList');
+            if (!projects.length) { list.innerHTML = '<p class="empty-msg">생성된 ERD가 없습니다.</p>'; return; }
+            list.innerHTML = projects.map(p => {
+                const isActive = p.id === currentProjectId ? ' active' : '';
+                const icon = p.sourceType === 'DB' ? '&#128451;' : p.sourceType === 'FILE' ? '&#128196;' : '&#9998;';
+                const date = new Date(p.createdAt).toLocaleDateString('ko-KR', { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' });
+                return '<div class="project-item' + isActive + '" data-id="' + p.id + '">' +
+                    '<div class="project-item-info" onclick="selectProject(\'' + p.id + '\')">' +
+                    '<span class="project-icon">' + icon + '</span><div class="project-detail">' +
+                    '<span class="project-name">' + escapeHtml(p.name) + '</span><span class="project-date">' + date + '</span></div></div>' +
+                    '<button class="project-delete-btn" onclick="deleteProject(event,\'' + p.id + '\')" title="삭제">&times;</button></div>';
+            }).join('');
+        }
+        async function selectProject(id) {
+            try {
+                const r = await fetch('/api/erd/projects/' + id);
+                if (!r.ok) throw new Error('프로젝트 조회 실패');
+                const p = await r.json(); currentProjectId = id; currentProject = p;
+                activeViewId = null;
+                updateViewTabs(); updateViewMode();
+                await showErd(p); loadProjects();
+            } catch(e) { showToast(e.message, true); }
+        }
+        async function deleteProject(event, id) {
+            event.stopPropagation();
+            if (!confirm('이 ERD를 삭제하시겠습니까?')) return;
+            try {
+                await fetch('/api/erd/projects/' + id, { method: 'DELETE' });
+                if (currentProjectId === id) { currentProjectId = null; currentProject = null; erdViewer.style.display = 'none'; welcomeScreen.style.display = 'flex'; tablePanel.classList.remove('open'); }
+                delete customViews[id];
+                loadProjects(); showToast('삭제되었습니다.', false);
+            } catch(e) { showToast('삭제 실패', true); }
+        }
+
+        // ===== 뷰 탭 관리 (폴더형 커스텀 뷰) =====
+        function addCustomView() {
+            if (!currentProjectId) return;
+            if (!customViews[currentProjectId]) customViews[currentProjectId] = [];
+            const views = customViews[currentProjectId];
+            if (views.length >= 10) { showToast('커스텀 뷰는 최대 10개까지 생성 가능합니다.', true); return; }
+            const id = 'v-' + Date.now();
+            const name = '커스텀 뷰 ' + (views.length + 1);
+            views.push({ id: id, name: name, tables: {} });
+            activeViewId = id;
+            updateViewTabs(); updateViewMode();
+            showToast(name + ' 생성됨', false);
+        }
+        function switchView(viewId) {
+            if (activeViewId === viewId) return;
+            activeViewId = viewId;
+            updateViewTabs(); updateViewMode();
+        }
+        function deleteCustomView(viewId) {
+            if (!currentProjectId) return;
+            const views = customViews[currentProjectId] || [];
+            const idx = views.findIndex(v => v.id === viewId);
+            if (idx === -1) return;
+            if (!confirm(views[idx].name + '을(를) 삭제하시겠습니까?')) return;
+            views.splice(idx, 1);
+            if (activeViewId === viewId) activeViewId = null;
+            updateViewTabs(); updateViewMode();
+        }
+        function renameCustomView(viewId) {
+            const views = customViews[currentProjectId] || [];
+            const view = views.find(v => v.id === viewId);
+            if (!view) return;
+            const name = prompt('뷰 이름을 입력하세요:', view.name);
+            if (name && name.trim()) { view.name = name.trim(); updateViewTabs(); }
+        }
+        function updateViewTabs() {
+            const container = document.getElementById('customViewTabs');
+            const views = (currentProjectId && customViews[currentProjectId]) ? customViews[currentProjectId] : [];
+            document.getElementById('erdViewTab').classList.toggle('active', activeViewId === null);
+            container.innerHTML = views.map(v => {
+                const isActive = activeViewId === v.id ? ' active' : '';
+                return '<div class="view-tab' + isActive + '" data-view="' + v.id + '" onclick="switchView(\'' + v.id + '\')">' +
+                    '<span class="view-tab-icon">&#128193;</span>' +
+                    '<span class="view-tab-name" ondblclick="event.stopPropagation(); renameCustomView(\'' + v.id + '\')">' + escapeHtml(v.name) + '</span>' +
+                    '<button class="view-tab-close" onclick="event.stopPropagation(); deleteCustomView(\'' + v.id + '\')">&times;</button></div>';
+            }).join('');
+        }
+        function updateViewMode() {
+            if (activeViewId === null) {
+                erdCanvasWrapper.style.display = 'block';
+                workspaceWrapper.style.display = 'none';
+            } else {
+                erdCanvasWrapper.style.display = 'none';
+                workspaceWrapper.style.display = 'block';
+                renderWorkspace();
+            }
+            refreshTableListUI();
+        }
+        function getActiveView() {
+            if (!currentProjectId || !activeViewId) return null;
+            const views = customViews[currentProjectId] || [];
+            return views.find(v => v.id === activeViewId) || null;
+        }
+
+        // ===== ERD 표시 =====
+        async function showErd(project) {
+            welcomeScreen.style.display = 'none';
+            erdViewer.style.display = 'flex';
+            document.getElementById('viewerTitle').textContent = project.name;
+            const typeLabel = project.sourceType === 'DB' ? 'DB 연결' : project.sourceType === 'FILE' ? 'SQL 파일' : 'SQL 입력';
+            const tableCount = project.erdResult.tables ? project.erdResult.tables.length : 0;
+            document.getElementById('viewerMeta').textContent = typeLabel + ' | ' + tableCount + '개 테이블' + (project.compact ? ' | 컴팩트' : '');
+            const code = project.erdResult.mermaidCode;
+            document.getElementById('mermaidCode').textContent = code;
+            document.getElementById('renderWarning').style.display = 'none';
+            scale = 1; translate = { x: 0, y: 0 }; updateTransform();
+            highlightedTable = null;
+            const container = document.getElementById('mermaidDiagram');
+            try {
+                renderCount++;
+                const { svg } = await mermaid.render('erdSvg' + renderCount, code);
+                container.innerHTML = svg;
+                const svgEl = container.querySelector('svg');
+                if (svgEl) { svgEl.style.maxWidth = 'none'; svgEl.style.width = 'auto'; svgEl.style.height = 'auto'; enhanceErdSvg(svgEl); }
+                requestAnimationFrame(() => { requestAnimationFrame(() => { fitToScreen(); minimapImgData = null; updateMinimap(); }); });
+            } catch(err) {
+                container.innerHTML = '';
+                document.getElementById('erdCanvasWrapper').style.display = 'none';
+                document.getElementById('renderWarning').style.display = 'block';
+                document.getElementById('codeDetails').open = true;
+            }
+            buildTableList(project);
+            updateViewTabs();
+        }
+
+        // ===== 테이블 목록 패널 =====
+        document.getElementById('tableListToggleBtn').addEventListener('click', () => { tablePanel.classList.toggle('open'); });
+        document.getElementById('tablePanelClose').addEventListener('click', () => { tablePanel.classList.remove('open'); });
+        function buildTableList(project) {
+            const tables = project.erdResult.tables || [];
+            document.getElementById('tablePanelCount').textContent = '총 ' + tables.length + '개 테이블';
+            document.getElementById('tableSearch').value = '';
+            renderTableItems(tables);
+        }
+        function renderTableItems(tables) {
+            const list = document.getElementById('tablePanelList');
+            if (!tables.length) { list.innerHTML = '<p class="table-empty">테이블이 없습니다.</p>'; return; }
+            const view = getActiveView();
+            const viewTables = view ? view.tables : {};
+            list.innerHTML = tables.map(t => {
+                const colCount = t.columns ? t.columns.length : 0;
+                const pkCount = t.columns ? t.columns.filter(c => c.primaryKey).length : 0;
+                const fkCount = t.columns ? t.columns.filter(c => c.foreignKey).length : 0;
+                const hl = highlightedTable === t.tableName ? ' highlighted' : '';
+                const inWs = viewTables[t.tableName] ? ' in-workspace' : '';
+                return '<div class="table-item' + hl + inWs + '">' +
+                    '<div class="table-item-main" onclick="highlightTable(\'' + escapeHtml(t.tableName) + '\')">' +
+                    '<div class="table-item-name">' + escapeHtml(t.tableName) + '</div>' +
+                    '<div class="table-item-info">' + colCount + '컬럼' + (pkCount > 0 ? ' / PK ' + pkCount : '') + (fkCount > 0 ? ' / FK ' + fkCount : '') + '</div></div>' +
+                    '<button class="table-item-add' + (inWs ? ' added' : '') + '" onclick="event.stopPropagation(); addToWorkspace(\'' + escapeHtml(t.tableName) + '\')" title="커스텀 뷰에 추가">' + (inWs ? '&#10003;' : '+') + '</button></div>';
+            }).join('');
+        }
+        document.getElementById('tableSearch').addEventListener('input', function() {
+            if (!currentProject) return;
+            const q = this.value.toLowerCase();
+            const tables = currentProject.erdResult.tables || [];
+            const filtered = q ? tables.filter(t => t.tableName.toLowerCase().includes(q)) : tables;
+            document.getElementById('tablePanelCount').textContent = (q ? filtered.length + '/' + tables.length : '총 ' + tables.length) + '개 테이블';
+            renderTableItems(filtered);
+        });
+        document.getElementById('clearHighlightBtn').addEventListener('click', () => { clearHighlight(); });
+
+        // ===== 테이블 강조 + 이동 =====
+        function highlightTable(tableName) {
+            if (activeViewId !== null) { navigateToWsCard(tableName); return; }
+            if (highlightedTable === tableName) { clearHighlight(); return; }
+            highlightedTable = tableName;
+            navigateToTable(tableName);
+            const svgEl = document.querySelector('#mermaidDiagram svg');
+            if (!svgEl || !currentProject) return;
+            const relationships = currentProject.erdResult.relationships || [];
+            const relatedTables = new Set(); relatedTables.add(sanitizeName(tableName));
+            relationships.forEach(r => {
+                const src = sanitizeName(r.sourceTable), tgt = sanitizeName(r.targetTable), cur = sanitizeName(tableName);
+                if (src === cur) relatedTables.add(tgt);
+                if (tgt === cur) relatedTables.add(src);
+            });
+            const entityGroups = svgEl.querySelectorAll('g[id*="entity-"]');
+            entityGroups.forEach(g => {
+                const entityName = (g.id||'').replace(/^entity-/, '').replace(/-\d+$/, '');
+                if (relatedTables.has(entityName)) { g.classList.add('erd-highlight'); g.classList.remove('erd-dimmed'); }
+                else { g.classList.add('erd-dimmed'); g.classList.remove('erd-highlight'); }
+            });
+            svgEl.querySelectorAll('.er.relationshipLine, .er.relationshipLabel, [class*="relation"]').forEach(el => { el.classList.add('erd-dimmed'); el.classList.remove('erd-highlight'); });
+            svgEl.querySelectorAll('g').forEach(g => {
+                if (g.id && g.id.startsWith('entity-')) return;
+                const cn = g.className && g.className.baseVal;
+                if (!cn || !(cn.includes('rel') || cn.includes('er'))) return;
+                const txt = g.textContent || '';
+                let isRel = false; relatedTables.forEach(t => { if (txt.includes(t)) isRel = true; });
+                if (isRel) { g.classList.remove('erd-dimmed'); g.classList.add('erd-highlight'); }
+            });
+            entityGroups.forEach(g => {
+                const entityName = (g.id||'').replace(/^entity-/, '').replace(/-\d+$/, '');
+                if (entityName === sanitizeName(tableName)) g.classList.add('erd-selected'); else g.classList.remove('erd-selected');
+            });
+            refreshTableListUI();
+        }
+        function clearHighlight() {
+            highlightedTable = null;
+            const svgEl = document.querySelector('#mermaidDiagram svg');
+            if (svgEl) svgEl.querySelectorAll('.erd-highlight, .erd-dimmed, .erd-selected').forEach(el => el.classList.remove('erd-highlight', 'erd-dimmed', 'erd-selected'));
+            refreshTableListUI();
+        }
+        function refreshTableListUI() {
+            if (!currentProject) return;
+            const q = document.getElementById('tableSearch').value.toLowerCase();
+            const tables = currentProject.erdResult.tables || [];
+            renderTableItems(q ? tables.filter(t => t.tableName.toLowerCase().includes(q)) : tables);
+        }
+
+        // ===== SVG 후처리 (dark theme 보강) =====
+        function enhanceErdSvg(svgEl) {
+            svgEl.querySelectorAll('.er.relationshipLine').forEach(l => {
+                l.setAttribute('stroke-width', '2.5');
+                l.setAttribute('stroke', '#818cf8');
+            });
+            svgEl.querySelectorAll('.er.relationshipLabel').forEach(label => {
+                label.style.fontSize = '13px';
+                label.style.fontWeight = '700';
+                label.style.fill = '#c7d2fe';
+                const bbox = label.getBBox ? label.getBBox() : null;
+                if (bbox && bbox.width > 0 && label.parentNode) {
+                    const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+                    bg.setAttribute('x', bbox.x - 4); bg.setAttribute('y', bbox.y - 2);
+                    bg.setAttribute('width', bbox.width + 8); bg.setAttribute('height', bbox.height + 4);
+                    bg.setAttribute('rx', '4'); bg.setAttribute('fill', '#1e293bdd');
+                    bg.setAttribute('stroke', '#334155'); bg.setAttribute('stroke-width', '0.5');
+                    label.parentNode.insertBefore(bg, label);
+                }
+            });
+            svgEl.querySelectorAll('.er.entityLabel').forEach(l => { l.style.fontWeight = '700'; });
+        }
+
+        // ===== 테이블로 이동 =====
+        function navigateToTable(tableName) {
+            const svgEl = document.querySelector('#mermaidDiagram svg');
+            if (!svgEl) return;
+            const sanitized = sanitizeName(tableName);
+            let target = null;
+            svgEl.querySelectorAll('g[id*="entity-"]').forEach(g => {
+                if ((g.id||'').replace(/^entity-/, '').replace(/-\d+$/, '') === sanitized) target = g;
+            });
+            if (!target) return;
+            const wrapperRect = erdCanvasWrapper.getBoundingClientRect();
+            const bbox = target.getBBox();
+            const cx = bbox.x + bbox.width / 2, cy = bbox.y + bbox.height / 2;
+            const targetScale = Math.max(0.8, Math.min(1.5, Math.min(wrapperRect.width / (bbox.width * 4), wrapperRect.height / (bbox.height * 4))));
+            scale = targetScale;
+            translate.x = (wrapperRect.width / 2) - cx * scale;
+            translate.y = (wrapperRect.height / 2) - cy * scale;
+            erdCanvas.classList.add('navigating');
+            updateTransform(); updateMinimap();
+            setTimeout(() => erdCanvas.classList.remove('navigating'), 500);
+        }
+
+        // ===== 줌/팬 =====
+        const ZOOM_MIN = 0.02, ZOOM_MAX = 20, WHEEL_FACTOR = 1.08, BUTTON_FACTOR = 1.3;
+        function updateTransform() {
+            erdCanvas.style.transform = 'translate(' + translate.x + 'px,' + translate.y + 'px) scale(' + scale + ')';
+            document.getElementById('zoomLevel').textContent = Math.round(scale * 100) + '%';
+        }
+        function fitToScreen() {
+            const svgEl = document.querySelector('#mermaidDiagram svg'); if (!svgEl) return;
+            const wr = erdCanvasWrapper.getBoundingClientRect();
+            if (!wr.width || !wr.height) return;
+            const sw = svgEl.scrollWidth || svgEl.getBoundingClientRect().width;
+            const sh = svgEl.scrollHeight || svgEl.getBoundingClientRect().height;
+            if (!sw || !sh) return;
+            const pad = 40;
+            scale = Math.max(ZOOM_MIN, Math.min((wr.width - pad*2) / sw, (wr.height - pad*2) / sh, 2));
+            translate.x = (wr.width - sw * scale) / 2; translate.y = (wr.height - sh * scale) / 2;
+            updateTransform(); updateMinimap();
+        }
+        document.getElementById('fitScreenBtn').addEventListener('click', fitToScreen);
+        document.getElementById('zoomInBtn').addEventListener('click', () => { const r = erdCanvasWrapper.getBoundingClientRect(); zoomAt(r.width/2, r.height/2, BUTTON_FACTOR); });
+        document.getElementById('zoomOutBtn').addEventListener('click', () => { const r = erdCanvasWrapper.getBoundingClientRect(); zoomAt(r.width/2, r.height/2, 1/BUTTON_FACTOR); });
+        document.getElementById('zoomResetBtn').addEventListener('click', () => { scale = 1; translate = {x:0,y:0}; updateTransform(); updateMinimap(); });
+        function zoomAt(cx, cy, factor) {
+            const oldS = scale, newS = Math.min(Math.max(oldS * factor, ZOOM_MIN), ZOOM_MAX);
+            if (newS === oldS) return;
+            const wx = (cx - translate.x) / oldS, wy = (cy - translate.y) / oldS;
+            scale = newS; translate.x = cx - wx * scale; translate.y = cy - wy * scale;
+            updateTransform(); updateMinimap();
+        }
+        erdCanvasWrapper.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const r = erdCanvasWrapper.getBoundingClientRect();
+            zoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? WHEEL_FACTOR : 1/WHEEL_FACTOR);
+        }, { passive: false });
+        erdCanvasWrapper.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return;
+            isPanning = true; panStart = { x: e.clientX - translate.x, y: e.clientY - translate.y };
+            erdCanvasWrapper.style.cursor = 'grabbing';
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (isPanning) { translate.x = e.clientX - panStart.x; translate.y = e.clientY - panStart.y; updateTransform(); updateMinimap(); }
+            if (wsDragging) {
+                const view = getActiveView(); if (!view) return;
+                view.tables[wsDragging.name] = { x: e.clientX - wsDragging.offsetX, y: e.clientY - wsDragging.offsetY };
+                const card = document.querySelector('.ws-card[data-table="' + CSS.escape(wsDragging.name) + '"]');
+                if (card) { card.style.left = view.tables[wsDragging.name].x + 'px'; card.style.top = view.tables[wsDragging.name].y + 'px'; }
+                renderWsLines();
+            }
+        });
+        window.addEventListener('mouseup', () => {
+            if (isPanning) { isPanning = false; erdCanvasWrapper.style.cursor = 'grab'; }
+            if (wsDragging) {
+                const card = document.querySelector('.ws-card[data-table="' + CSS.escape(wsDragging.name) + '"]');
+                if (card) card.classList.remove('dragging');
+                wsDragging = null;
+            }
+        });
+
+        // ===== 미니맵 (개선: 극단 줌에서도 전체 테이블 탐색 가능) =====
+        let minimapImgData = null;
+        let minimapSvgW = 0, minimapSvgH = 0;
+        function updateMinimap() {
+            const svgEl = document.querySelector('#mermaidDiagram svg');
+            const mc = document.getElementById('minimapContent');
+            const canvas = document.getElementById('minimapCanvas');
+            const vp = document.getElementById('minimapViewport');
+            if (!svgEl || !mc) return;
+
+            // getBBox 사용으로 정확한 크기 측정
+            let sw, sh;
+            try { const bb = svgEl.getBBox(); sw = bb.width + bb.x; sh = bb.height + bb.y; } catch(e) { sw = svgEl.scrollWidth; sh = svgEl.scrollHeight; }
+            if (!sw || !sh) { sw = svgEl.scrollWidth || 1; sh = svgEl.scrollHeight || 1; }
+            minimapSvgW = sw; minimapSvgH = sh;
+            const mw = mc.clientWidth, mh = mc.clientHeight;
+            if (!mw || !mh) return;
+            const mmScale = Math.min(mw / sw, mh / sh);
+
+            canvas.width = Math.ceil(sw * mmScale);
+            canvas.height = Math.ceil(sh * mmScale);
+            canvas.style.width = canvas.width + 'px';
+            canvas.style.height = canvas.height + 'px';
+
+            if (!minimapImgData || minimapImgData._sw !== sw) {
+                try {
+                    const clone = svgEl.cloneNode(true);
+                    clone.querySelectorAll('.erd-highlight, .erd-dimmed, .erd-selected').forEach(el => el.classList.remove('erd-highlight','erd-dimmed','erd-selected'));
+                    clone.setAttribute('width', sw); clone.setAttribute('height', sh);
+                    const data = new XMLSerializer().serializeToString(clone);
+                    const img = new Image();
+                    img.onload = function() {
+                        minimapImgData = img; minimapImgData._sw = sw;
+                        const ctx = canvas.getContext('2d');
+                        ctx.clearRect(0,0,canvas.width,canvas.height);
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    };
+                    img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(data)));
+                } catch(e) {}
+            } else {
+                const ctx = canvas.getContext('2d');
+                ctx.clearRect(0,0,canvas.width,canvas.height);
+                ctx.drawImage(minimapImgData, 0, 0, canvas.width, canvas.height);
+            }
+
+            // 뷰포트 인디케이터 (최소/최대 크기 보장)
+            const wr = erdCanvasWrapper.getBoundingClientRect();
+            let vpX = (-translate.x / scale) * mmScale;
+            let vpY = (-translate.y / scale) * mmScale;
+            let vpW = (wr.width / scale) * mmScale;
+            let vpH = (wr.height / scale) * mmScale;
+            const minSz = 10;
+            if (vpW < minSz) { vpX -= (minSz - vpW) / 2; vpW = minSz; }
+            if (vpH < minSz) { vpY -= (minSz - vpH) / 2; vpH = minSz; }
+            vpW = Math.min(vpW, canvas.width + 8);
+            vpH = Math.min(vpH, canvas.height + 8);
+            vp.style.left = vpX + 'px'; vp.style.top = vpY + 'px';
+            vp.style.width = vpW + 'px'; vp.style.height = vpH + 'px';
+        }
+        document.getElementById('minimapContent').addEventListener('mousedown', function(e) {
+            e.preventDefault(); e.stopPropagation();
+            const mc = this;
+            const mmScale = Math.min(mc.clientWidth / minimapSvgW, mc.clientHeight / minimapSvgH);
+            const wr = erdCanvasWrapper.getBoundingClientRect();
+            function moveToMinimap(ex, ey) {
+                const rect = mc.getBoundingClientRect();
+                const mx = ex - rect.left, my = ey - rect.top;
+                const svgX = mx / mmScale, svgY = my / mmScale;
+                translate.x = -(svgX * scale - wr.width / 2);
+                translate.y = -(svgY * scale - wr.height / 2);
+                updateTransform(); updateMinimap();
+            }
+            moveToMinimap(e.clientX, e.clientY);
+            function onMove(ev) { moveToMinimap(ev.clientX, ev.clientY); }
+            function onUp() { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp); }
+            window.addEventListener('mousemove', onMove);
+            window.addEventListener('mouseup', onUp);
+        });
+
+        // ===== 코드 복사 =====
+        document.getElementById('copyCodeBtn').addEventListener('click', () => {
+            navigator.clipboard.writeText(document.getElementById('mermaidCode').textContent).then(() => showToast('복사되었습니다!', false));
+        });
+
+        // ===== PDF 다운로드 (jsPDF 동적 로딩 + 취소) =====
+        function prepareSvgForExport(svgEl) {
+            const clone = svgEl.cloneNode(true);
+            const bbox = svgEl.getBBox();
+            const w = Math.ceil(bbox.width + bbox.x + 20), h = Math.ceil(bbox.height + bbox.y + 20);
+            clone.setAttribute('width', w); clone.setAttribute('height', h);
+            clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+            clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+            const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+            bg.setAttribute('width', '100%'); bg.setAttribute('height', '100%'); bg.setAttribute('fill', '#ffffff');
+            clone.insertBefore(bg, clone.firstChild);
+            const st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+            st.textContent = '.er.relationshipLine{stroke:#6366f1;stroke-width:2.5px}.er.relationshipLabel{font-size:13px;font-weight:700;fill:#1e293b}.er.entityLabel{font-weight:700}.er.entityBox{fill:#fff;stroke:#475569}text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;fill:#1e293b}';
+            clone.insertBefore(st, clone.firstChild.nextSibling);
+            clone.querySelectorAll('.erd-highlight,.erd-dimmed,.erd-selected').forEach(el => el.classList.remove('erd-highlight','erd-dimmed','erd-selected'));
+            return { clone, width: w, height: h };
+        }
+        async function loadJsPdf() {
+            if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = 'https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js';
+                s.onload = () => (window.jspdf && window.jspdf.jsPDF) ? resolve(window.jspdf.jsPDF) : reject(new Error('jsPDF 로드 실패'));
+                s.onerror = () => reject(new Error('jsPDF CDN 접근 실패'));
+                document.head.appendChild(s);
+            });
+        }
+        document.getElementById('downloadPdfBtn').addEventListener('click', async function() {
+            const btn = this;
+            if (btn.dataset.downloading === 'true') { pdfCancelled = true; btn.textContent = '취소 중...'; return; }
+            const svgEl = document.querySelector('#mermaidDiagram svg');
+            if (!svgEl) { showToast('렌더링된 ERD가 없습니다.', true); return; }
+            pdfCancelled = false; btn.dataset.downloading = 'true'; btn.classList.add('downloading');
+            const originalText = 'PDF 다운로드';
+            function setProgress(pct) { if (!pdfCancelled) btn.textContent = 'PDF ' + pct + '% | 취소'; }
+            try {
+                setProgress(5);
+                await new Promise(r => setTimeout(r, 50));
+                if (pdfCancelled) throw new Error('cancelled');
+                let JsPDF;
+                try { JsPDF = await loadJsPdf(); } catch(e) {
+                    const { clone } = prepareSvgForExport(svgEl);
+                    const svgData = new XMLSerializer().serializeToString(clone);
+                    const blob = new Blob([svgData], { type: 'image/svg+xml' });
+                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+                    a.download = (document.getElementById('viewerTitle').textContent || 'erd') + '.svg';
+                    a.click(); URL.revokeObjectURL(a.href);
+                    showToast('PDF 라이브러리 로드 실패. SVG로 다운로드했습니다.', false); return;
+                }
+                const { clone, width, height } = prepareSvgForExport(svgEl);
+                const svgData = new XMLSerializer().serializeToString(clone);
+                setProgress(15); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
+                const svgBase64 = btoa(unescape(encodeURIComponent(svgData)));
+                const dataUrl = 'data:image/svg+xml;base64,' + svgBase64;
+                setProgress(25);
+                const img = new Image();
+                const imgLoaded = await new Promise(resolve => { img.onload = () => resolve(true); img.onerror = () => resolve(false); img.src = dataUrl; });
+                if (pdfCancelled) throw new Error('cancelled');
+                if (!imgLoaded) {
+                    const blob = new Blob([svgData], { type: 'image/svg+xml' });
+                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+                    a.download = (document.getElementById('viewerTitle').textContent || 'erd') + '.svg';
+                    a.click(); URL.revokeObjectURL(a.href);
+                    showToast('이미지 변환 실패. SVG로 다운로드했습니다.', false); return;
+                }
+                setProgress(40); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
+                const sf = Math.min(2, 8000 / Math.max(width, height));
+                const cvs = document.createElement('canvas'); const pad = 60;
+                cvs.width = Math.ceil(width * sf) + pad * 2; cvs.height = Math.ceil(height * sf) + pad * 2;
+                const ctx = cvs.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cvs.width, cvs.height);
+                ctx.drawImage(img, pad, pad, width * sf, height * sf);
+                setProgress(65); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
+                const pngDataUrl = cvs.toDataURL('image/png');
+                setProgress(80); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
+                const pdf = new JsPDF({ orientation: cvs.width > cvs.height ? 'landscape' : 'portrait', unit: 'px', format: [cvs.width, cvs.height] });
+                pdf.addImage(pngDataUrl, 'PNG', 0, 0, cvs.width, cvs.height);
+                setProgress(95); if (pdfCancelled) throw new Error('cancelled');
+                pdf.save((document.getElementById('viewerTitle').textContent || 'erd') + '.pdf');
+                btn.textContent = 'PDF 완료!'; showToast('PDF 다운로드 완료!', false);
+                setTimeout(() => { btn.textContent = originalText; }, 1500);
+            } catch(e) {
+                if (e.message === 'cancelled') showToast('PDF 다운로드가 취소되었습니다.', false);
+                else { console.error('PDF 오류:', e); showToast('PDF 생성 실패: ' + e.message, true); }
+                btn.textContent = originalText;
+            } finally { btn.dataset.downloading = 'false'; btn.classList.remove('downloading'); pdfCancelled = false; }
+        });
+
+        // ===== 커스텀 워크스페이스 (다중 뷰) =====
+        function addToWorkspace(tableName) {
+            if (!currentProject || !currentProjectId) return;
+            let view = getActiveView();
+            if (!view) { addCustomView(); view = getActiveView(); if (!view) return; }
+            const tables = currentProject.erdResult.tables || [];
+            const rels = currentProject.erdResult.relationships || [];
+            if (view.tables[tableName]) { showToast(tableName + '은(는) 이미 추가됨', false); return; }
+            const related = new Set([tableName]);
+            rels.forEach(r => { if (r.sourceTable === tableName) related.add(r.targetTable); if (r.targetTable === tableName) related.add(r.sourceTable); });
+            const existingCount = Object.keys(view.tables).length;
+            let idx = 0; const centerX = 350 + existingCount * 50, centerY = 250 + existingCount * 30, radius = 280;
+            related.forEach(name => {
+                if (view.tables[name]) return; if (!tables.find(t => t.tableName === name)) return;
+                if (name === tableName) { view.tables[name] = { x: centerX, y: centerY }; }
+                else { const angle = (idx / (related.size - 1 || 1)) * Math.PI * 2 - Math.PI / 2; view.tables[name] = { x: centerX + Math.cos(angle) * radius, y: centerY + Math.sin(angle) * radius }; idx++; }
+            });
+            renderWorkspace(); refreshTableListUI();
+            showToast(tableName + ' 및 연관 테이블 추가됨', false);
+        }
+        function removeFromWorkspace(tableName) { const view = getActiveView(); if (!view) return; delete view.tables[tableName]; renderWorkspace(); refreshTableListUI(); }
+        function renderWorkspace() {
+            const view = getActiveView();
+            if (!view || !currentProject) return;
+            const tables = currentProject.erdResult.tables || [];
+            const cardsEl = document.getElementById('wsCards');
+            const emptyEl = document.getElementById('wsEmpty');
+            const wsNames = Object.keys(view.tables);
+            emptyEl.style.display = wsNames.length ? 'none' : 'flex';
+            cardsEl.innerHTML = wsNames.map(name => {
+                const info = tables.find(t => t.tableName === name); if (!info) return '';
+                const pos = view.tables[name]; const cols = info.columns || [];
+                return '<div class="ws-card" data-table="' + escapeHtml(name) + '" style="left:' + pos.x + 'px;top:' + pos.y + 'px;">' +
+                    '<div class="ws-card-header" onmousedown="startWsDrag(event,\'' + escapeHtml(name) + '\')">' +
+                    '<span class="ws-card-title">' + escapeHtml(name) + '</span>' +
+                    '<button class="ws-card-remove" onclick="event.stopPropagation(); removeFromWorkspace(\'' + escapeHtml(name) + '\')">&times;</button></div>' +
+                    '<div class="ws-card-cols">' + cols.map(c => {
+                        let cls = 'ws-col', prefix = '';
+                        if (c.primaryKey) { cls += ' ws-col-pk'; prefix = 'PK '; } else if (c.foreignKey) { cls += ' ws-col-fk'; prefix = 'FK '; }
+                        return '<div class="' + cls + '">' + prefix + escapeHtml(c.columnName) + ' <span class="ws-col-type">' + escapeHtml(c.dataType || '') + (c.columnSize ? '(' + c.columnSize + ')' : '') + '</span></div>';
+                    }).join('') + '</div></div>';
+            }).join('');
+            renderWsLines();
+        }
+        function renderWsLines() {
+            const view = getActiveView(); if (!view || !currentProject) return;
+            const rels = currentProject.erdResult.relationships || [];
+            const svg = document.getElementById('wsLines');
+            const wsNames = new Set(Object.keys(view.tables));
+            let html = '';
+            rels.forEach(r => {
+                if (!wsNames.has(r.sourceTable) || !wsNames.has(r.targetTable)) return;
+                if (r.sourceTable === r.targetTable) return;
+                const srcCard = document.querySelector('.ws-card[data-table="' + CSS.escape(r.sourceTable) + '"]');
+                const tgtCard = document.querySelector('.ws-card[data-table="' + CSS.escape(r.targetTable) + '"]');
+                if (!srcCard || !tgtCard) return;
+                const wrapRect = workspaceWrapper.getBoundingClientRect();
+                const sr = srcCard.getBoundingClientRect(), tr = tgtCard.getBoundingClientRect();
+                const sx = sr.left - wrapRect.left + sr.width/2, sy = sr.top - wrapRect.top + sr.height/2;
+                const tx = tr.left - wrapRect.left + tr.width/2, ty = tr.top - wrapRect.top + tr.height/2;
+                const sEdge = clipToRect(sx, sy, tx, ty, sr.width, sr.height);
+                const tEdge = clipToRect(tx, ty, sx, sy, tr.width, tr.height);
+                const label = r.sourceColumn || '';
+                const midX = (sEdge.x + tEdge.x) / 2, midY = (sEdge.y + tEdge.y) / 2;
+                html += '<line x1="' + sEdge.x + '" y1="' + sEdge.y + '" x2="' + tEdge.x + '" y2="' + tEdge.y + '" class="ws-rel-line"/>';
+                if (label) {
+                    html += '<rect x="' + (midX - 30) + '" y="' + (midY - 10) + '" width="60" height="20" rx="3" fill="#1e293bee" stroke="#334155"/>';
+                    html += '<text x="' + midX + '" y="' + (midY + 4) + '" text-anchor="middle" class="ws-rel-label">' + escapeHtml(label) + '</text>';
+                }
+                html += '<circle cx="' + tEdge.x + '" cy="' + tEdge.y + '" r="4" fill="#818cf8"/>';
+            });
+            svg.innerHTML = html;
+        }
+        function clipToRect(cx, cy, tx, ty, w, h) {
+            const dx = tx - cx, dy = ty - cy;
+            if (dx === 0 && dy === 0) return { x: cx, y: cy };
+            const hw = w / 2, hh = h / 2;
+            const sx = dx !== 0 ? hw / Math.abs(dx) : Infinity;
+            const sy = dy !== 0 ? hh / Math.abs(dy) : Infinity;
+            const s = Math.min(sx, sy);
+            return { x: cx + dx * s, y: cy + dy * s };
+        }
+        function startWsDrag(e, tableName) {
+            e.preventDefault(); const card = e.target.closest('.ws-card'); if (!card) return;
+            const view = getActiveView(); if (!view) return;
+            const pos = view.tables[tableName];
+            wsDragging = { name: tableName, offsetX: e.clientX - pos.x, offsetY: e.clientY - pos.y };
+            card.classList.add('dragging');
+        }
+        function navigateToWsCard(tableName) {
+            const card = document.querySelector('.ws-card[data-table="' + CSS.escape(tableName) + '"]');
+            if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        }
+
+        // ===== 폼 제출 =====
+        async function submitGenerate(url, options) {
+            const btn = options.btn; setLoading(btn, true);
+            try {
+                const nameParam = getProjectName() ? '&projectName=' + encodeURIComponent(getProjectName()) : '';
+                const res = await fetch(url + '?compact=' + isCompact() + nameParam, options.fetchOptions);
+                if (!res.ok) { const err = await res.json(); throw new Error(err.error || '생성 실패'); }
+                const project = await res.json();
+                currentProjectId = project.id; currentProject = project;
+                activeViewId = null; updateViewTabs(); updateViewMode();
+                closeModal(); await showErd(project); loadProjects();
+                showToast('ERD가 생성되었습니다!', false);
+            } catch(e) { showToast(e.message, true); }
+            finally { setLoading(btn, false); }
+        }
+        document.getElementById('dbForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            submitGenerate('/api/erd/generate', { btn: this.querySelector('.submit-btn'), fetchOptions: {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ dbType: document.getElementById('dbType').value, host: document.getElementById('host').value,
+                    port: parseInt(document.getElementById('port').value), databaseName: document.getElementById('databaseName').value,
+                    schema: document.getElementById('schema').value || null, username: document.getElementById('username').value, password: document.getElementById('password').value })
+            }});
+        });
+        document.getElementById('fileForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            if (!selectedFiles.length) { showToast('파일을 선택해주세요.', true); return; }
+            const fd = new FormData(); selectedFiles.forEach(f => fd.append('files', f));
+            submitGenerate('/api/erd/generate/files', { btn: this.querySelector('.submit-btn'), fetchOptions: { method: 'POST', body: fd } });
+        });
+        document.getElementById('sqlForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            const sql = document.getElementById('sqlInput').value.trim();
+            if (!sql) { showToast('SQL을 입력해주세요.', true); return; }
+            submitGenerate('/api/erd/generate/sql', { btn: this.querySelector('.submit-btn'), fetchOptions: { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: sql } });
+        });
+
+        loadProjects();
+    </script>
+</body>
+</html>

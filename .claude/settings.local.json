@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dir:*)",
+      "Bash(del \"C:\\\\Users\\\\TNC\\\\Desktop\\\\KJW\\\\auto-erd\\\\auto-erd\\\\src\\\\main\\\\resources\\\\application.properties\")",
+      "Bash(./gradlew build:*)",
+      "Bash(java -version:*)",
+      "Bash(where java:*)",
+      "Bash(export JAVA_HOME=\"/c/Users/TNC/.gradle/jdks/eclipse_adoptium-17-amd64-windows.2\")",
+      "Bash(./gradlew compileJava:*)",
+      "Bash(JAVA_HOME='C:\\\\Users\\\\TNC\\\\.gradle\\\\jdks\\\\eclipse_adoptium-17-amd64-windows.2' PATH=\"$JAVA_HOME/bin:$PATH\" cd:*)",
+      "Bash(JAVA_HOME='C:\\\\Users\\\\TNC\\\\.gradle\\\\jdks\\\\eclipse_adoptium-17-amd64-windows.2' PATH=\"$JAVA_HOME/bin:$PATH\" ./gradlew build:*)",
+      "Bash(set \"JAVA_HOME=C:\\\\Users\\\\TNC\\\\.gradle\\\\jdks\\\\eclipse_adoptium-17-amd64-windows.2\")",
+      "Bash(.gradlew.bat build:*)",
+      "Bash(cmd /c \"cd /d C:\\\\Users\\\\TNC\\\\Desktop\\\\KJW\\\\auto-erd\\\\auto-erd && set JAVA_HOME=C:\\\\Users\\\\TNC\\\\.gradle\\\\jdks\\\\eclipse_adoptium-17-amd64-windows.2 && gradlew.bat build -x test --quiet\")"
+    ]
+  }
+}
