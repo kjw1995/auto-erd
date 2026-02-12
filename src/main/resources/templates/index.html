@@ -6,7 +6,6 @@
     <title>Auto ERD Generator</title>
     <link rel="stylesheet" th:href="@{/css/style.css}">
     <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
 </head>
 <body>
     <button class="sidebar-expand-btn" id="sidebarExpandBtn" title="사이드바 열기">&#9776;</button>
@@ -47,7 +46,7 @@
                         <span class="zoom-level" id="zoomLevel">100%</span>
                     </div>
                     <button class="action-btn" id="copyCodeBtn">코드 복사</button>
-                    <button class="action-btn action-btn-green" id="downloadPdfBtn">PDF 다운로드</button>
+                    <button class="action-btn action-btn-green" id="exportDrawioBtn">draw.io 내보내기</button>
                     <button class="action-btn action-btn-table" id="tableListToggleBtn">테이블 목록</button>
                     <button class="action-btn action-btn-save" id="saveViewBtn" style="display:none;" onclick="saveCustomView()">저장</button>
                     <button class="action-btn" id="cancelViewBtn" style="display:none;" onclick="cancelCustomView()">취소</button>
@@ -61,6 +60,31 @@
                 </div>
                 <div class="view-tabs-custom" id="customViewTabs"></div>
                 <button class="view-tab-add" id="addViewBtn" onclick="addCustomView()" title="커스텀 뷰 추가">+</button>
+            </div>
+            <!-- 모드 바 -->
+            <div class="mode-bar" id="modeBar">
+                <div class="mode-switcher">
+                    <button class="mode-btn active" data-mode="view" onclick="setMode('view')" title="팬/줌으로 탐색 (V)">
+                        <span class="mode-icon">&#128065;</span><span class="mode-label">보기</span>
+                    </button>
+                    <button class="mode-btn" data-mode="edit" onclick="setMode('edit')" title="테이블 드래그로 배치 수정 (E)">
+                        <span class="mode-icon">&#9997;</span><span class="mode-label">편집</span>
+                    </button>
+                    <button class="mode-btn" data-mode="select" onclick="setMode('select')" title="테이블을 선택하여 일괄 작업 (S)">
+                        <span class="mode-icon">&#9744;</span><span class="mode-label">선택</span>
+                    </button>
+                </div>
+                <div class="mode-info" id="modeInfo">팬/줌으로 ERD를 탐색합니다</div>
+                <!-- 선택 모드 액션 바 -->
+                <div class="select-actions" id="selectActions" style="display:none;">
+                    <span class="select-count" id="selectCount">0개 선택</span>
+                    <button class="select-act-btn" onclick="selectAllTables()" title="전체 선택">전체 선택</button>
+                    <button class="select-act-btn" onclick="clearSelection()" title="선택 해제">선택 해제</button>
+                    <div class="select-sep"></div>
+                    <button class="select-act-btn select-act-primary" onclick="createViewFromSelection()" title="선택 테이블로 커스텀 뷰 생성">커스텀 뷰 생성</button>
+                    <button class="select-act-btn" onclick="copySelectionInfo()" title="선택 테이블 정보 복사">정보 복사</button>
+                    <button class="select-act-btn" onclick="exportSelectionDrawio()" title="선택 테이블만 draw.io 내보내기">draw.io 내보내기</button>
+                </div>
             </div>
             <!-- 뷰어 본문 -->
             <div class="viewer-body">
@@ -86,6 +110,8 @@
                     </div>
                     <div class="ws-empty" id="wsEmpty">테이블 목록에서 + 버튼으로 테이블을 추가하세요</div>
                 </div>
+                <!-- 우클릭 컨텍스트 메뉴 -->
+                <div class="ctx-menu" id="ctxMenu"></div>
                 <aside class="table-panel" id="tablePanel">
                     <div class="table-panel-header">
                         <h3>테이블 목록</h3>
@@ -188,7 +214,9 @@
         // ===== 상태 =====
         let currentProjectId = null, currentProject = null, selectedFiles = [];
         let scale = 1, isPanning = false, panStart = { x: 0, y: 0 }, translate = { x: 0, y: 0 };
-        let highlightedTable = null, pdfCancelled = false;
+        let highlightedTable = null;
+        let currentMode = 'view'; // 'view' | 'edit' | 'select'
+        let selectedTables = new Set(); // 선택 모드에서 선택된 테이블
         let customViews = {}; // projectId -> [{ id, name, tables: { tableName: {x,y} } }]
         let activeViewId = null; // null = ERD, 'v-xxx' = custom view
         let wsDragging = null;
@@ -355,6 +383,7 @@
             document.getElementById('saveViewBtn').style.display = isCustom ? 'inline-block' : 'none';
             document.getElementById('cancelViewBtn').style.display = isCustom ? 'inline-block' : 'none';
             wsScale = 1; wsTranslate = {x:0, y:0}; updateWsTransform();
+            setMode('view');
             renderWorkspace();
             refreshTableListUI();
             requestAnimationFrame(() => { wsFitToScreen(); });
@@ -449,7 +478,7 @@
             document.getElementById('mermaidCode').textContent = code;
             document.getElementById('renderWarning').style.display = 'none';
             highlightedTable = null;
-            // Mermaid 렌더링 (숨김 - PDF/코드용)
+            // Mermaid 렌더링 (숨김 - 코드용)
             const container = document.getElementById('mermaidDiagram');
             try {
                 renderCount++;
@@ -527,8 +556,8 @@
                 }
                 return '<div class="table-item-wrap' + hl + inWs + '">' +
                     '<div class="table-item">' +
-                    '<button class="table-item-detail-toggle' + (isOpen ? ' open' : '') + '" onclick="toggleTableDetail(\'' + escapeHtml(t.tableName) + '\', event)" title="연관관계 상세">&#9654;</button>' +
-                    '<div class="table-item-main" onclick="highlightTable(\'' + escapeHtml(t.tableName) + '\')">' +
+                    '<button class="table-item-detail-toggle' + (isOpen ? ' open' : '') + '" onclick="toggleTableDetail(\'' + escapeHtml(t.tableName) + '\', event)" title="연관관계 상세"></button>' +
+                    '<div class="table-item-main" ondblclick="highlightTable(\'' + escapeHtml(t.tableName) + '\')">' +
                     '<div class="table-item-name">' + escapeHtml(t.tableName) +
                     '<span class="table-item-rel-badge' + (relCount === 0 ? ' zero' : '') + '">' + relCount + '</span></div>' +
                     '<div class="table-item-info">' + colCount + '컬럼' + (pkCount > 0 ? ' / PK ' + pkCount : '') + (fkCount > 0 ? ' / FK ' + fkCount : '') + '</div></div>' +
@@ -808,91 +837,131 @@
             navigator.clipboard.writeText(document.getElementById('mermaidCode').textContent).then(() => showToast('복사되었습니다!', false));
         });
 
-        // ===== PDF 다운로드 (jsPDF 동적 로딩 + 취소) =====
-        function prepareSvgForExport(svgEl) {
-            const clone = svgEl.cloneNode(true);
-            const bbox = svgEl.getBBox();
-            const w = Math.ceil(bbox.width + bbox.x + 20), h = Math.ceil(bbox.height + bbox.y + 20);
-            clone.setAttribute('width', w); clone.setAttribute('height', h);
-            clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-            clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
-            const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-            bg.setAttribute('width', '100%'); bg.setAttribute('height', '100%'); bg.setAttribute('fill', '#ffffff');
-            clone.insertBefore(bg, clone.firstChild);
-            const st = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-            st.textContent = '.er.relationshipLine{stroke:#6366f1;stroke-width:2.5px}.er.relationshipLabel{font-size:13px;font-weight:700;fill:#1e293b}.er.entityLabel{font-weight:700}.er.entityBox{fill:#fff;stroke:#475569}text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;fill:#1e293b}';
-            clone.insertBefore(st, clone.firstChild.nextSibling);
-            clone.querySelectorAll('.erd-highlight,.erd-dimmed,.erd-selected').forEach(el => el.classList.remove('erd-highlight','erd-dimmed','erd-selected'));
-            return { clone, width: w, height: h };
-        }
-        async function loadJsPdf() {
-            if (window.jspdf && window.jspdf.jsPDF) return window.jspdf.jsPDF;
-            return new Promise((resolve, reject) => {
-                const s = document.createElement('script');
-                s.src = 'https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js';
-                s.onload = () => (window.jspdf && window.jspdf.jsPDF) ? resolve(window.jspdf.jsPDF) : reject(new Error('jsPDF 로드 실패'));
-                s.onerror = () => reject(new Error('jsPDF CDN 접근 실패'));
-                document.head.appendChild(s);
+        // ===== draw.io 내보내기 =====
+        function xmlEscape(str) { return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+        function buildDrawioXml() {
+            if (!currentProject) return null;
+            const isErdView = activeViewId === null;
+            let tablesMap;
+            if (isErdView) { tablesMap = erdLayout; }
+            else { const view = getActiveView(); if (!view) return null; tablesMap = view.tables; }
+            const tables = currentProject.erdResult.tables || [];
+            const rels = currentProject.erdResult.relationships || [];
+            const wsNames = Object.keys(tablesMap);
+            if (!wsNames.length) return null;
+
+            let cellId = 2;
+            const nextId = () => String(cellId++);
+            const tableIdMap = {}; // tableName -> mxCell id
+            const colIdMap = {};   // tableName.colName -> mxCell id
+            let cells = '';
+
+            // draw.io ERD 테이블 스타일
+            const tableW = 260, rowH = 26, headerH = 30;
+            const tableStyle = 'shape=table;startSize=' + headerH + ';container=1;collapsible=1;childLayout=tableLayout;fixedRows=1;rowLines=0;fontStyle=1;align=center;resizeLast=1;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;';
+            const pointsVal = '[' + '[0,0.5],[1,0.5]' + ']';
+            const rowStyle = 'shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=' + pointsVal + ';portConstraint=eastwest;fontSize=12;top=0;left=0;right=0;bottom=1;html=1;';
+            const lastRowStyle = 'shape=tableRow;horizontal=0;startSize=0;swimlaneHead=0;swimlaneBody=0;fillColor=none;collapsible=0;dropTarget=0;points=' + pointsVal + ';portConstraint=eastwest;fontSize=12;top=0;left=0;right=0;bottom=0;html=1;';
+            const prefixCellStyle = 'shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=1;fontStyle=1;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;';
+            const nameCellStyle = 'shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=1;overflow=hidden;whiteSpace=wrap;html=1;fontSize=12;';
+            const typeCellStyle = 'shape=partialRectangle;connectable=0;fillColor=none;top=0;left=0;bottom=0;right=0;overflow=hidden;whiteSpace=wrap;html=1;fontSize=11;fontColor=#999999;';
+
+            const prefixW = 30, typeW = 90;
+
+            wsNames.forEach(name => {
+                const info = tables.find(t => t.tableName === name); if (!info) return;
+                const pos = tablesMap[name];
+                const cols = info.columns || [];
+                const tblH = headerH + cols.length * rowH;
+                const tblId = nextId();
+                tableIdMap[name] = tblId;
+
+                // 테이블 컨테이너
+                cells += '<mxCell id="' + tblId + '" value="' + xmlEscape(name) + '" style="' + tableStyle + '" vertex="1" parent="1">';
+                cells += '<mxGeometry x="' + Math.round(pos.x) + '" y="' + Math.round(pos.y) + '" width="' + tableW + '" height="' + tblH + '" as="geometry"/>';
+                cells += '</mxCell>';
+
+                // 각 컬럼 → row
+                cols.forEach((c, ci) => {
+                    const isLast = ci === cols.length - 1;
+                    const rowId = nextId();
+                    const rStyle = isLast ? lastRowStyle : rowStyle;
+                    const yOff = headerH + ci * rowH;
+                    const nameW = tableW - prefixW - typeW;
+
+                    // 행 (row container)
+                    cells += '<mxCell id="' + rowId + '" value="" style="' + rStyle + '" vertex="1" parent="' + tblId + '">';
+                    cells += '<mxGeometry y="' + yOff + '" width="' + tableW + '" height="' + rowH + '" as="geometry"/>';
+                    cells += '</mxCell>';
+
+                    // FK 컬럼 ID 매핑
+                    colIdMap[name + '.' + c.columnName] = rowId;
+
+                    // prefix 셀 (PK/FK)
+                    let prefix = '';
+                    let prefixStyle = prefixCellStyle;
+                    if (c.primaryKey) { prefix = 'PK'; prefixStyle += 'fontColor=#D97706;'; }
+                    else if (c.foreignKey) { prefix = 'FK'; prefixStyle += 'fontColor=#7C3AED;'; }
+                    const c1Id = nextId();
+                    cells += '<mxCell id="' + c1Id + '" value="' + prefix + '" style="' + prefixStyle + '" vertex="1" parent="' + rowId + '">';
+                    cells += '<mxGeometry width="' + prefixW + '" height="' + rowH + '" as="geometry"><mxPoint y="-1" as="offset"/></mxGeometry>';
+                    cells += '</mxCell>';
+
+                    // 컬럼명 셀
+                    const c2Id = nextId();
+                    cells += '<mxCell id="' + c2Id + '" value="' + xmlEscape(c.columnName) + '" style="' + nameCellStyle + '" vertex="1" parent="' + rowId + '">';
+                    cells += '<mxGeometry x="' + prefixW + '" width="' + nameW + '" height="' + rowH + '" as="geometry"><mxPoint y="-1" as="offset"/></mxGeometry>';
+                    cells += '</mxCell>';
+
+                    // 타입 셀
+                    const typeStr = (c.dataType || '') + (c.columnSize ? '(' + c.columnSize + ')' : '');
+                    const c3Id = nextId();
+                    cells += '<mxCell id="' + c3Id + '" value="' + xmlEscape(typeStr) + '" style="' + typeCellStyle + '" vertex="1" parent="' + rowId + '">';
+                    cells += '<mxGeometry x="' + (prefixW + nameW) + '" width="' + typeW + '" height="' + rowH + '" as="geometry"><mxPoint y="-1" as="offset"/></mxGeometry>';
+                    cells += '</mxCell>';
+                });
             });
+
+            // 관계선 (Edge)
+            const edgeStyle = 'edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#6c8ebf;strokeWidth=2;';
+            rels.forEach(r => {
+                if (!tableIdMap[r.sourceTable] || !tableIdMap[r.targetTable]) return;
+                if (r.sourceTable === r.targetTable) return;
+                const srcId = colIdMap[r.sourceTable + '.' + r.sourceColumn] || tableIdMap[r.sourceTable];
+                const tgtId = colIdMap[r.targetTable + '.' + r.targetColumn] || tableIdMap[r.targetTable];
+                const eId = nextId();
+                const relType = r.relationshipType || '';
+                const label = r.sourceColumn ? xmlEscape(r.sourceColumn + ' → ' + (r.targetColumn || '')) : '';
+                cells += '<mxCell id="' + eId + '" value="' + label + '" style="' + edgeStyle + '" edge="1" source="' + srcId + '" target="' + tgtId + '" parent="1">';
+                cells += '<mxGeometry relative="1" as="geometry"/>';
+                cells += '</mxCell>';
+            });
+
+            const title = xmlEscape(document.getElementById('viewerTitle').textContent || 'ERD');
+            return '<?xml version="1.0" encoding="UTF-8"?>' +
+                '<mxfile host="app.diagrams.net" type="device">' +
+                '<diagram id="erd" name="' + title + '">' +
+                '<mxGraphModel dx="1422" dy="762" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">' +
+                '<root>' +
+                '<mxCell id="0"/>' +
+                '<mxCell id="1" parent="0"/>' +
+                cells +
+                '</root>' +
+                '</mxGraphModel>' +
+                '</diagram>' +
+                '</mxfile>';
         }
-        document.getElementById('downloadPdfBtn').addEventListener('click', async function() {
-            const btn = this;
-            if (btn.dataset.downloading === 'true') { pdfCancelled = true; btn.textContent = '취소 중...'; return; }
-            const svgEl = document.querySelector('#mermaidDiagram svg');
-            if (!svgEl) { showToast('렌더링된 ERD가 없습니다.', true); return; }
-            pdfCancelled = false; btn.dataset.downloading = 'true'; btn.classList.add('downloading');
-            const originalText = 'PDF 다운로드';
-            function setProgress(pct) { if (!pdfCancelled) btn.textContent = 'PDF ' + pct + '% | 취소'; }
-            try {
-                setProgress(5);
-                await new Promise(r => setTimeout(r, 50));
-                if (pdfCancelled) throw new Error('cancelled');
-                let JsPDF;
-                try { JsPDF = await loadJsPdf(); } catch(e) {
-                    const { clone } = prepareSvgForExport(svgEl);
-                    const svgData = new XMLSerializer().serializeToString(clone);
-                    const blob = new Blob([svgData], { type: 'image/svg+xml' });
-                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-                    a.download = (document.getElementById('viewerTitle').textContent || 'erd') + '.svg';
-                    a.click(); URL.revokeObjectURL(a.href);
-                    showToast('PDF 라이브러리 로드 실패. SVG로 다운로드했습니다.', false); return;
-                }
-                const { clone, width, height } = prepareSvgForExport(svgEl);
-                const svgData = new XMLSerializer().serializeToString(clone);
-                setProgress(15); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
-                const svgBase64 = btoa(unescape(encodeURIComponent(svgData)));
-                const dataUrl = 'data:image/svg+xml;base64,' + svgBase64;
-                setProgress(25);
-                const img = new Image();
-                const imgLoaded = await new Promise(resolve => { img.onload = () => resolve(true); img.onerror = () => resolve(false); img.src = dataUrl; });
-                if (pdfCancelled) throw new Error('cancelled');
-                if (!imgLoaded) {
-                    const blob = new Blob([svgData], { type: 'image/svg+xml' });
-                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-                    a.download = (document.getElementById('viewerTitle').textContent || 'erd') + '.svg';
-                    a.click(); URL.revokeObjectURL(a.href);
-                    showToast('이미지 변환 실패. SVG로 다운로드했습니다.', false); return;
-                }
-                setProgress(40); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
-                const sf = Math.min(2, 8000 / Math.max(width, height));
-                const cvs = document.createElement('canvas'); const pad = 60;
-                cvs.width = Math.ceil(width * sf) + pad * 2; cvs.height = Math.ceil(height * sf) + pad * 2;
-                const ctx = cvs.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, cvs.width, cvs.height);
-                ctx.drawImage(img, pad, pad, width * sf, height * sf);
-                setProgress(65); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
-                const pngDataUrl = cvs.toDataURL('image/png');
-                setProgress(80); await new Promise(r => setTimeout(r, 50)); if (pdfCancelled) throw new Error('cancelled');
-                const pdf = new JsPDF({ orientation: cvs.width > cvs.height ? 'landscape' : 'portrait', unit: 'px', format: [cvs.width, cvs.height] });
-                pdf.addImage(pngDataUrl, 'PNG', 0, 0, cvs.width, cvs.height);
-                setProgress(95); if (pdfCancelled) throw new Error('cancelled');
-                pdf.save((document.getElementById('viewerTitle').textContent || 'erd') + '.pdf');
-                btn.textContent = 'PDF 완료!'; showToast('PDF 다운로드 완료!', false);
-                setTimeout(() => { btn.textContent = originalText; }, 1500);
-            } catch(e) {
-                if (e.message === 'cancelled') showToast('PDF 다운로드가 취소되었습니다.', false);
-                else { console.error('PDF 오류:', e); showToast('PDF 생성 실패: ' + e.message, true); }
-                btn.textContent = originalText;
-            } finally { btn.dataset.downloading = 'false'; btn.classList.remove('downloading'); pdfCancelled = false; }
+        document.getElementById('exportDrawioBtn').addEventListener('click', function() {
+            if (!currentProject) { showToast('내보낼 ERD가 없습니다.', true); return; }
+            const xml = buildDrawioXml();
+            if (!xml) { showToast('내보낼 테이블이 없습니다.', true); return; }
+            const blob = new Blob([xml], { type: 'application/xml' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = (document.getElementById('viewerTitle').textContent || 'erd') + '.drawio';
+            a.click();
+            URL.revokeObjectURL(a.href);
+            showToast('draw.io 파일이 다운로드되었습니다.', false);
         });
 
         // ===== 커스텀 워크스페이스 (다중 뷰) =====
@@ -922,7 +991,8 @@
             cardsEl.innerHTML = wsNames.map(name => {
                 const info = tables.find(t => t.tableName === name); if (!info) return '';
                 const pos = tablesMap[name]; const cols = info.columns || [];
-                return '<div class="ws-card" data-table="' + escapeHtml(name) + '" style="left:' + pos.x + 'px;top:' + pos.y + 'px;">' +
+                const selCls = selectedTables.has(name) ? ' ws-card-selected' : '';
+                return '<div class="ws-card' + selCls + '" data-table="' + escapeHtml(name) + '" style="left:' + pos.x + 'px;top:' + pos.y + 'px;" onclick="onCardClick(event,\'' + escapeHtml(name) + '\')" ondblclick="onCardDblClick(event,\'' + escapeHtml(name) + '\')">' +
                     '<div class="ws-card-header" onmousedown="startWsDrag(event,\'' + escapeHtml(name) + '\')">' +
                     '<span class="ws-card-title">' + escapeHtml(name) + '</span>' +
                     '<div class="ws-card-actions">' +
@@ -996,8 +1066,20 @@
             const s = Math.min(sx, sy);
             return { x: cx + dx * s, y: cy + dy * s };
         }
+        function onCardClick(e, tableName) {
+            if (currentMode === 'select') {
+                if (e.target.closest('.ws-card-actions') || e.target.closest('.ws-card-remove') || e.target.closest('.ws-card-related-btn')) return;
+                toggleTableSelect(tableName);
+            }
+        }
+        function onCardDblClick(e, tableName) {
+            if (currentMode === 'select') return; // 선택 모드에서는 더블클릭 무시
+            highlightTable(tableName);
+        }
         function startWsDrag(e, tableName) {
             e.preventDefault(); e.stopPropagation();
+            if (currentMode === 'select') { toggleTableSelect(tableName); return; }
+            if (currentMode !== 'edit') return; // 보기 모드에서는 드래그 불가
             const card = e.target.closest('.ws-card'); if (!card) return;
             let pos;
             if (activeViewId === null) { pos = erdLayout[tableName]; }
@@ -1018,6 +1100,351 @@
             wsTranslate.y = wr.height / 2 - cy * wsScale;
             updateWsTransform(); updateWsMinimap();
         }
+
+        // ===== 모드 시스템 =====
+        const modeDescriptions = {
+            view: '팬/줌으로 ERD를 탐색합니다',
+            edit: '카드를 드래그하여 배치를 수정합니다',
+            select: '테이블을 클릭하여 선택합니다'
+        };
+        function setMode(mode) {
+            if (currentMode === mode) return;
+            currentMode = mode;
+            // 모드 버튼 UI
+            document.querySelectorAll('.mode-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.mode === mode);
+            });
+            document.getElementById('modeInfo').textContent = modeDescriptions[mode];
+            document.getElementById('selectActions').style.display = mode === 'select' ? 'flex' : 'none';
+            // 모드 전환 시 정리
+            if (mode !== 'select') { selectedTables.clear(); updateSelectionUI(); }
+            if (mode === 'view') clearHighlight();
+            // 커서 변경
+            workspaceWrapper.classList.remove('mode-view', 'mode-edit', 'mode-select');
+            workspaceWrapper.classList.add('mode-' + mode);
+            // 카드 드래그 커서 반영
+            document.querySelectorAll('.ws-card-header').forEach(h => {
+                h.style.cursor = mode === 'edit' ? 'grab' : 'default';
+            });
+        }
+        // 키보드 단축키 V/E/S
+        document.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
+            if (!currentProject) return;
+            if (e.key === 'v' || e.key === 'V') setMode('view');
+            else if (e.key === 'e' || e.key === 'E') setMode('edit');
+            else if (e.key === 's' || e.key === 'S') setMode('select');
+            else if (e.key === 'Escape') {
+                if (currentMode === 'select') { clearSelection(); }
+                else { clearHighlight(); setMode('view'); }
+            }
+        });
+
+        // ===== 선택 모드 기능 =====
+        function toggleTableSelect(tableName) {
+            if (selectedTables.has(tableName)) selectedTables.delete(tableName);
+            else selectedTables.add(tableName);
+            updateSelectionUI();
+        }
+        function selectAllTables() {
+            const tablesMap = activeViewId === null ? erdLayout : (getActiveView() ? getActiveView().tables : {});
+            Object.keys(tablesMap).forEach(n => selectedTables.add(n));
+            updateSelectionUI();
+        }
+        function clearSelection() {
+            selectedTables.clear();
+            updateSelectionUI();
+        }
+        function updateSelectionUI() {
+            document.getElementById('selectCount').textContent = selectedTables.size + '개 선택';
+            document.querySelectorAll('.ws-card').forEach(card => {
+                card.classList.toggle('ws-card-selected', selectedTables.has(card.dataset.table));
+            });
+        }
+        function createViewFromSelection() {
+            if (!selectedTables.size) { showToast('테이블을 선택해주세요.', true); return; }
+            if (!currentProjectId) return;
+            if (!customViews[currentProjectId]) customViews[currentProjectId] = [];
+            const views = customViews[currentProjectId];
+            if (views.length >= 10) { showToast('최대 10개까지 가능합니다.', true); return; }
+            const viewId = 'v-' + Date.now();
+            const srcMap = activeViewId === null ? erdLayout : (getActiveView() ? getActiveView().tables : {});
+            const newTables = {};
+            let idx = 0;
+            selectedTables.forEach(name => {
+                const src = srcMap[name];
+                if (src) newTables[name] = { x: src.x, y: src.y };
+                else { const col = idx % 4, row = Math.floor(idx / 4); newTables[name] = { x: 60 + col * 400, y: 60 + row * 400 }; }
+                idx++;
+            });
+            views.push({ id: viewId, name: '커스텀 뷰 ' + (views.length + 1), tables: newTables });
+            clearSelection();
+            activeViewId = viewId;
+            setMode('view');
+            updateViewTabs(); updateViewMode();
+            showToast(selectedTables.size + '개 테이블로 커스텀 뷰 생성됨', false);
+        }
+        function copySelectionInfo() {
+            if (!selectedTables.size || !currentProject) { showToast('테이블을 선택해주세요.', true); return; }
+            const tables = currentProject.erdResult.tables || [];
+            const rels = currentProject.erdResult.relationships || [];
+            let text = '';
+            selectedTables.forEach(tblName => {
+                const info = tables.find(t => t.tableName === tblName);
+                if (!info) return;
+                text += '[ ' + tblName + ' ]\n';
+                (info.columns || []).forEach(c => {
+                    const prefix = c.primaryKey ? 'PK ' : c.foreignKey ? 'FK ' : '   ';
+                    const typeStr = (c.dataType || '') + (c.columnSize ? '(' + c.columnSize + ')' : '');
+                    text += prefix + c.columnName + '  ' + typeStr + '\n';
+                });
+                const tableRels = rels.filter(r => r.sourceTable === tblName || r.targetTable === tblName);
+                if (tableRels.length) {
+                    text += '  연관: ';
+                    text += tableRels.map(r => {
+                        const dir = r.sourceTable === tblName ? '→' : '←';
+                        const other = r.sourceTable === tblName ? r.targetTable : r.sourceTable;
+                        return dir + ' ' + other;
+                    }).join(', ') + '\n';
+                }
+                text += '\n';
+            });
+            navigator.clipboard.writeText(text.trim()).then(() => showToast(selectedTables.size + '개 테이블 정보 복사됨', false));
+        }
+        function exportSelectionDrawio() {
+            if (!selectedTables.size) { showToast('테이블을 선택해주세요.', true); return; }
+            // 임시로 선택된 테이블만 buildDrawioXml에 전달
+            const origLayout = erdLayout;
+            const origView = getActiveView();
+            const tablesMap = activeViewId === null ? erdLayout : (origView ? origView.tables : {});
+            const filtered = {};
+            selectedTables.forEach(n => { if (tablesMap[n]) filtered[n] = tablesMap[n]; });
+            // 임시 erdLayout 교체 후 내보내기
+            const backupLayout = erdLayout;
+            const backupViewId = activeViewId;
+            erdLayout = filtered;
+            activeViewId = null;
+            const xml = buildDrawioXml();
+            erdLayout = backupLayout;
+            activeViewId = backupViewId;
+            if (!xml) { showToast('내보낼 테이블이 없습니다.', true); return; }
+            const blob = new Blob([xml], { type: 'application/xml' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = (document.getElementById('viewerTitle').textContent || 'erd') + '_selected.drawio';
+            a.click();
+            URL.revokeObjectURL(a.href);
+            showToast('선택 테이블 draw.io 내보내기 완료', false);
+        }
+
+        // ===== 우클릭 컨텍스트 메뉴 =====
+        const ctxMenu = document.getElementById('ctxMenu');
+        let ctxTarget = null; // { type: 'card'|'canvas', tableName?: string }
+
+        function showCtxMenu(x, y, items) {
+            ctxMenu.innerHTML = items.map(item => {
+                if (item.separator) return '<div class="ctx-sep"></div>';
+                const cls = 'ctx-item' + (item.danger ? ' ctx-danger' : '') + (item.disabled ? ' ctx-disabled' : '');
+                return '<div class="' + cls + '" data-action="' + item.action + '">' +
+                    '<span class="ctx-icon">' + (item.icon || '') + '</span>' +
+                    '<span class="ctx-label">' + item.label + '</span>' +
+                    (item.shortcut ? '<span class="ctx-shortcut">' + item.shortcut + '</span>' : '') +
+                    '</div>';
+            }).join('');
+            ctxMenu.style.display = 'block';
+            // 위치 계산 (화면 밖 방지)
+            const mw = ctxMenu.offsetWidth, mh = ctxMenu.offsetHeight;
+            const wx = Math.min(x, window.innerWidth - mw - 8);
+            const wy = Math.min(y, window.innerHeight - mh - 8);
+            ctxMenu.style.left = wx + 'px'; ctxMenu.style.top = wy + 'px';
+        }
+        function hideCtxMenu() { ctxMenu.style.display = 'none'; ctxTarget = null; }
+        document.addEventListener('click', hideCtxMenu);
+        document.addEventListener('contextmenu', (e) => { if (!ctxMenu.contains(e.target)) hideCtxMenu(); });
+        window.addEventListener('scroll', hideCtxMenu, true);
+
+        // 카드 우클릭
+        workspaceWrapper.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const card = e.target.closest('.ws-card');
+            const isErdView = activeViewId === null;
+            if (card) {
+                const tableName = card.dataset.table;
+                ctxTarget = { type: 'card', tableName };
+                const isHighlighted = highlightedTable === tableName;
+                const isSelected = selectedTables.has(tableName);
+                const items = [];
+                // 선택 모드 전용
+                if (currentMode === 'select') {
+                    items.push({ icon: isSelected ? '☑' : '☐', label: isSelected ? '선택 해제' : '선택', action: 'toggleSelect' });
+                    items.push({ icon: '☑', label: '연관 테이블 함께 선택', action: 'selectWithRelated' });
+                    items.push({ separator: true });
+                    items.push({ icon: '☑', label: '전체 선택', action: 'selectAll' });
+                    items.push({ icon: '☐', label: '전체 선택 해제', action: 'clearSelect' });
+                } else {
+                    items.push({ icon: '🔍', label: isHighlighted ? '강조 해제' : '강조 표시', action: 'highlight' });
+                    items.push({ icon: '📌', label: '이 테이블로 이동', action: 'navigate' });
+                    items.push({ separator: true });
+                    items.push({ icon: '🔗', label: '연관 테이블 추가', action: 'addRelated', disabled: isErdView });
+                    items.push({ icon: '📋', label: '커스텀 뷰에 추가', action: 'addToView', disabled: isErdView });
+                    items.push({ separator: true });
+                    items.push({ icon: '📐', label: '레이아웃 초기화', action: 'resetLayout', disabled: currentMode !== 'edit' });
+                    items.push({ icon: '📄', label: '테이블 정보 복사', action: 'copyInfo' });
+                    if (!isErdView) {
+                        items.push({ separator: true });
+                        items.push({ icon: '🗑', label: '뷰에서 제거', action: 'removeFromView', danger: true });
+                    }
+                }
+                showCtxMenu(e.clientX, e.clientY, items);
+            } else {
+                ctxTarget = { type: 'canvas' };
+                const items = [
+                    { icon: '👁', label: '보기 모드', action: 'modeView', shortcut: 'V', disabled: currentMode === 'view' },
+                    { icon: '✏', label: '편집 모드', action: 'modeEdit', shortcut: 'E', disabled: currentMode === 'edit' },
+                    { icon: '☑', label: '선택 모드', action: 'modeSelect', shortcut: 'S', disabled: currentMode === 'select' },
+                    { separator: true },
+                    { icon: '🔄', label: '전체 보기', action: 'fitScreen' },
+                    { icon: '📐', label: '전체 레이아웃 초기화', action: 'resetAllLayout', disabled: currentMode !== 'edit' },
+                    { separator: true },
+                    { icon: '🚫', label: '강조 해제', action: 'clearHighlight', disabled: !highlightedTable },
+                    { separator: true },
+                    { icon: '📥', label: 'draw.io 내보내기', action: 'exportDrawio' },
+                    { icon: '📋', label: 'Mermaid 코드 복사', action: 'copyCode' },
+                ];
+                if (!isErdView) {
+                    items.push({ separator: true });
+                    items.push({ icon: '💾', label: '뷰 저장', action: 'saveView' });
+                }
+                showCtxMenu(e.clientX, e.clientY, items);
+            }
+        });
+
+        // 컨텍스트 메뉴 액션 실행
+        ctxMenu.addEventListener('click', (e) => {
+            const item = e.target.closest('.ctx-item');
+            if (!item || item.classList.contains('ctx-disabled')) return;
+            const action = item.dataset.action;
+            const tbl = ctxTarget ? ctxTarget.tableName : null;
+            hideCtxMenu();
+            switch (action) {
+                case 'highlight':
+                    if (tbl) highlightTable(tbl);
+                    break;
+                case 'navigate':
+                    if (tbl) navigateToWsCard(tbl);
+                    break;
+                case 'addRelated':
+                    if (tbl) addRelatedTables(tbl);
+                    break;
+                case 'addToView': {
+                    if (!tbl) break;
+                    const view = getActiveView();
+                    if (view && !view.tables[tbl]) addToWorkspace(tbl);
+                    break;
+                }
+                case 'removeFromView':
+                    if (tbl) removeFromWorkspace(tbl);
+                    break;
+                case 'resetLayout':
+                    if (tbl) {
+                        if (activeViewId === null) {
+                            // ERD 뷰: 원래 그리드 위치로
+                            if (!currentProject) break;
+                            const tables = currentProject.erdResult.tables || [];
+                            const idx = tables.findIndex(t => t.tableName === tbl);
+                            if (idx === -1) break;
+                            const cols = Math.max(1, Math.ceil(Math.sqrt(tables.length)));
+                            const row = Math.floor(idx / cols), col = idx % cols;
+                            erdLayout[tbl] = { x: 60 + col * 400, y: 60 + row * 400 };
+                        } else {
+                            const view = getActiveView();
+                            if (!view || !view.tables[tbl]) break;
+                            const existingKeys = Object.keys(view.tables);
+                            const ci = existingKeys.indexOf(tbl);
+                            const col = ci % 4, row = Math.floor(ci / 4);
+                            view.tables[tbl] = { x: 60 + col * 400, y: 60 + row * 400 };
+                        }
+                        renderWorkspace(); updateWsMinimap();
+                        showToast(tbl + ' 위치 초기화', false);
+                    }
+                    break;
+                case 'copyInfo': {
+                    if (!tbl || !currentProject) break;
+                    const info = (currentProject.erdResult.tables || []).find(t => t.tableName === tbl);
+                    if (!info) break;
+                    const rels = currentProject.erdResult.relationships || [];
+                    let text = '[ ' + tbl + ' ]\n';
+                    (info.columns || []).forEach(c => {
+                        let prefix = c.primaryKey ? 'PK ' : c.foreignKey ? 'FK ' : '   ';
+                        const typeStr = (c.dataType || '') + (c.columnSize ? '(' + c.columnSize + ')' : '');
+                        text += prefix + c.columnName + '  ' + typeStr + '\n';
+                    });
+                    const tableRels = rels.filter(r => r.sourceTable === tbl || r.targetTable === tbl);
+                    if (tableRels.length) {
+                        text += '\n연관관계:\n';
+                        tableRels.forEach(r => {
+                            const dir = r.sourceTable === tbl ? '→' : '←';
+                            const other = r.sourceTable === tbl ? r.targetTable : r.sourceTable;
+                            text += '  ' + dir + ' ' + other + ' (' + (r.sourceColumn || '') + ' → ' + (r.targetColumn || '') + ')\n';
+                        });
+                    }
+                    navigator.clipboard.writeText(text).then(() => showToast('테이블 정보 복사됨', false));
+                    break;
+                }
+                case 'fitScreen':
+                    wsFitToScreen();
+                    break;
+                case 'resetAllLayout':
+                    if (activeViewId === null) {
+                        generateErdLayout();
+                    } else {
+                        const view = getActiveView();
+                        if (view) {
+                            const keys = Object.keys(view.tables);
+                            keys.forEach((name, i) => {
+                                const col = i % 4, row = Math.floor(i / 4);
+                                view.tables[name] = { x: 60 + col * 400, y: 60 + row * 400 };
+                            });
+                        }
+                    }
+                    renderWorkspace(); updateWsMinimap();
+                    showToast('레이아웃 초기화됨', false);
+                    break;
+                case 'clearHighlight':
+                    clearHighlight();
+                    break;
+                case 'exportDrawio':
+                    document.getElementById('exportDrawioBtn').click();
+                    break;
+                case 'copyCode':
+                    document.getElementById('copyCodeBtn').click();
+                    break;
+                case 'saveView':
+                    saveCustomView();
+                    break;
+                // 모드 전환
+                case 'modeView': setMode('view'); break;
+                case 'modeEdit': setMode('edit'); break;
+                case 'modeSelect': setMode('select'); break;
+                // 선택 모드 액션
+                case 'toggleSelect':
+                    if (tbl) toggleTableSelect(tbl);
+                    break;
+                case 'selectWithRelated': {
+                    if (!tbl || !currentProject) break;
+                    const rels = currentProject.erdResult.relationships || [];
+                    selectedTables.add(tbl);
+                    rels.forEach(r => {
+                        if (r.sourceTable === tbl) selectedTables.add(r.targetTable);
+                        if (r.targetTable === tbl) selectedTables.add(r.sourceTable);
+                    });
+                    updateSelectionUI();
+                    break;
+                }
+                case 'selectAll': selectAllTables(); break;
+                case 'clearSelect': clearSelection(); break;
+            }
+        });
 
         // ===== 폼 제출 =====
         async function submitGenerate(url, options) {
